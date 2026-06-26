@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>FaIR Climate Model</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body { font-family: sans-serif; padding: 20px; max-width: 980px; margin: auto; color: #2c3e50; }
+    h2 { color: #2c3e50; margin-bottom: 4px; }
+    .subtitle { font-size: 0.88em; color: #888; margin-bottom: 16px; line-height: 1.5; }
+    .section { font-size: 0.78em; color: #999; text-transform: uppercase;
+               letter-spacing: 1px; margin: 14px 0 6px; border-top: 1px solid #eee;
+               padding-top: 10px; }
+    .section-header { font-size: 0.95em; font-weight: bold; color: #2c3e50;
+                      margin: 16px 0 6px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .controls { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 8px; }
+    .controls label { display: flex; flex-direction: column; font-size: 0.88em; color: #555; }
+    .controls select, .controls input[type="number"] {
+      margin-top: 3px; padding: 5px 8px; font-size: 1em;
+      border: 1px solid #ccc; border-radius: 4px; width: 130px; }
+    .controls input[type="file"] { margin-top: 3px; font-size: 0.88em; }
+    button { padding: 7px 18px; background: #2980b9; color: white; border: none;
+             border-radius: 4px; cursor: pointer; font-size: 0.95em; }
+    button:hover { background: #1f6391; }
+    button:disabled { background: #aaa; cursor: not-allowed; }
+    button.green { background: #27ae60; }
+    button.green:hover { background: #1e8449; }
+    button.reset { background: #95a5a6; padding: 5px 10px; font-size: 0.82em; margin-left: 4px; }
+    button.reset:hover { background: #7f8c8d; }
+    .derived { font-size: 0.88em; color: #2c3e50; padding: 8px 12px;
+               background: #f0f4f8; border-radius: 4px; margin: 6px 0; }
+    .derived.ar6 { background: #eaf4ea; border-left: 3px solid #27ae60; }
+    .charts { display: flex; flex-direction: column; gap: 28px; margin-top: 20px; }
+    .chart-title { font-size: 0.92em; font-weight: 600; color: #34495e; margin-bottom: 3px; }
+    .chart-controls { display: flex; gap: 12px; align-items: center; margin-bottom: 5px; }
+    .chart-controls label { font-size: 0.82em; color: #666; display: flex;
+                            align-items: center; gap: 5px; }
+    .chart-controls select { padding: 3px 6px; font-size: 0.88em;
+                             border: 1px solid #ccc; border-radius: 3px; }
+    .chart-container { position: relative; height: 240px; width: 100%; }
+    .error { color: #c0392b; font-weight: 600; font-size: 0.9em; min-height: 1.2em; }
+    .note { font-size: 0.82em; color: #888; line-height: 1.5; margin: 4px 0 10px; }
+    .inline-reset { display: flex; align-items: flex-end; gap: 4px; }
+  </style>
+</head>
+<body>
+  <h2>FaIR Climate Model</h2>
+  <p class="subtitle">
+    Simplified climate emulator (FaIR v1.6.4) — emissions → concentrations → temperature.
+    <br>
+    <br>
+    You can run one of the standard IPCC emission scenarios using the BASELINE SCENARIO option 
+    or you can run your own emission scenario using the CUSTOM EMISSION SCENARIO option.
+  </p>
+
+  <!-- SCENARIO -->
+  <div class="section">Baseline Scenario</div>
+  <div class="controls">
+    <label>Scenario:
+      <select id="scenario" style="width:220px">
+        <optgroup label="SSP (CMIP6 / AR6)">
+          <option value="ssp119">SSP1-1.9 (very low emissions)</option>
+          <option value="ssp126">SSP1-2.6 (low)</option>
+          <option value="ssp245" selected>SSP2-4.5 (intermediate)</option>
+          <option value="ssp370">SSP3-7.0 (high)</option>
+          <option value="ssp460">SSP4-6.0</option>
+          <option value="ssp585">SSP5-8.5 (very high)</option>
+        </optgroup>
+        <optgroup label="RCP (CMIP5 / AR5)">
+          <option value="rcp45">RCP 4.5</option>
+          <option value="rcp85">RCP 8.5</option>
+        </optgroup>
+      </select>
+    </label>
+    <button onclick="runModel()" id="runBtn">Run</button>
+  </div>
+
+  <!-- CUSTOM UPLOAD -->
+  <div class="section">Custom Emission Scenario</div>
+  <p class="note">
+    Download the Excel file template (SSP2-4.5 values pre-filled for all species, 1765–2500)
+    and edit any columns. Upload your edited Excel file and run via the Run Custom button.
+  </p>
+  <div class="controls">
+    <button class="green" onclick="window.location='/template'">Download Template</button>
+    <label>Upload scenario:
+      <input type="file" id="customFile" accept=".xlsx,.xls">
+    </label>
+    <button class="green" id="customBtn" onclick="runCustom()">Run Custom</button>
+  </div>
+  <p id="customError" class="error"></p>
+
+  <!-- CENTRAL RUN PARAMETERS -->
+  <div class="section-header">Set Parameters for Fixed ECS/TCR Run</div>
+
+  <div class="section">
+    Climate Feedback Parameter —
+    <span style="text-transform:none;">&lambda;</span>
+    (W/m²/°C)
+    &nbsp;·&nbsp;
+    ECS = 3.7 /
+    <span style="text-transform:none;">&lambda;</span>
+  </div>
+  <p class="note">Higher λ = stronger restoring feedback = lower climate sensitivity.</p>
+  <div class="controls">
+    <div class="inline-reset">
+      <label>λ:
+        <input type="number" id="lambda_mean" value="1.233" step="0.01"
+               min="0.5" max="3.0" oninput="updateDerived()">
+      </label>
+      <button class="reset" onclick="resetParam('lambda_mean', 1.233)">Reset</button>
+    </div>
+  </div>
+
+  <div class="section">
+    Ocean Heat Exchange Coefficient —
+    <span style="text-transform: none;">γ</span>
+    (W/m²/°C)
+    &nbsp;·&nbsp;
+    TCR = 3.7 / (
+    <span style="text-transform: none;">λ</span>
+    +
+    <span style="text-transform: none;">γ</span>
+    )
+  </div>
+  <p class="note">Higher γ = faster ocean heat uptake = slower surface warming.</p>
+  <div class="controls">
+    <div class="inline-reset">
+      <label>γ:
+        <input type="number" id="gamma_mean" value="0.823" step="0.01"
+               min="0.1" max="2.0" oninput="updateDerived()">
+      </label>
+      <button class="reset" onclick="resetParam('gamma_mean', 0.823)">Reset</button>
+    </div>
+  </div>
+
+  <div class="derived">
+    Calculated parameters: ECS = <strong><span id="ecs_val">3.00</span> °C</strong>
+    &nbsp;|&nbsp;
+    TCR = <strong><span id="tcr_val">1.80</span> °C</strong>
+  </div>
+
+  <div class="section">Synthetic AR(2) Red-Noise Unforced Internal Variability Parameters</div>
+  <p class="note">Set σ to 0 to exclude unforced internal internal variability.</p>
+  <div class="controls">
+    <div class="inline-reset">
+      <label>σ (°C):
+        <input type="number" id="variability_sigma" value="0.1" step="0.05" min="0.0" max="0.5">
+      </label>
+      <button class="reset" onclick="resetParam('variability_sigma', 0.1)">Reset</button>
+    </div>
+    <div class="inline-reset">
+      <label>φ1:
+        <input type="number" id="ar2_phi1" value="0.6" step="0.05" min="-1.0" max="1.0">
+      </label>
+      <button class="reset" onclick="resetParam('ar2_phi1', 0.6)">Reset</button>
+    </div>
+    <div class="inline-reset">
+      <label>φ2:
+        <input type="number" id="ar2_phi2" value="-0.2" step="0.05" min="-1.0" max="1.0">
+      </label>
+      <button class="reset" onclick="resetParam('ar2_phi2', -0.2)">Reset</button>
+    </div>
+  </div>
+
+  <br>
+
+  <div class="derived ar6">
+    <strong>NOTE:</strong> Ensemble spread</strong> is always sampled from fixed AR6 WG1 lognormal
+    distributions for ECS and TCR (independent of λ and γ defined above) <br>
+  </div>
+
+  <p id="runError" class="error"></p>
+
+  <div id="resultsDerived" class="derived" style="display:none">
+    <strong>SUMMARY OF PARAMETERS USED IN SIMULATIONS BELOW:</strong>
+
+    <ul>
+      <li>
+        Fixed ECS/TCR run parameters:
+        ECS = <span id="ecsResult"></span> °C,
+        TCR = <span id="tcrResult"></span> °C
+        (derived from λ = <span id="lambdaResult"></span>,
+        γ = <span id="gammaResult"></span> defined above)
+      </li>
+
+      <li>
+        Ensemble run parameters:
+        ECS median: <span id="ecsMedian"></span> °C, 5–95%: <span id="ecsRange"></span> °C, &nbsp;|&nbsp;
+        TCR median: <span id="tcrMedian"></span> °C, 5–95%: <span id="tcrRange"></span> °C
+      </li>
+    </ul>
+  </div>
+
+  <div id="resultsDerived" class="derived" style="display:none">
+    SUMMARY OF PARAMETERS USED IN SIMULATIONS BELOW: <br>
+    Fixed ECS/TCR run parameters: ECS = <span id="ecsResult"></span> °C,
+    TCR = <span id="tcrResult"></span> °C,
+    λ = <span id="lambdaResult"></span>,
+    γ = <span id="gammaResult"></span>
+    <br>
+    Ensemble run parameters: ECS 5–95%: <span id="ecsRange"></span> °C,
+    TCR 5–95%: <span id="tcrRange"></span> °C
+  </div>
+
+  <!-- CHARTS -->
+  <div class="charts">
+    <div>
+      <div class="chart-controls">
+        <label>Species: <select id="emSpecies" onchange="rerenderEmissions()"></select></label>
+      </div>
+      <div class="chart-container"><canvas id="emChart"></canvas></div>
+      <div class="chart-controls" style="margin-top:8px;">
+        <input id="emFileName" type="text" value="enter PNG filename" style="width:180px">
+        <button onclick="saveChart('emChart','emFileName')">Save PNG</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="chart-controls">
+        <label>Species: <select id="concSpecies" onchange="rerenderConc()"></select></label>
+      </div>
+      <div class="chart-container"><canvas id="concChart"></canvas></div>
+      <div class="chart-controls" style="margin-top:8px;">
+        <input id="concFileName" type="text" value="enter PNG filename" style="width:180px">
+        <button onclick="saveChart('concChart','concFileName')">Save PNG</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="chart-container"><canvas id="diffChart"></canvas></div>
+      <div class="chart-controls" style="margin-top:8px;">
+        <input id="diffFileName" type="text" value="enter PNG filename" style="width:220px">
+        <button onclick="saveChart('diffChart','diffFileName')">Save PNG</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="statsBox" class="derived" style="display:none; margin-top:20px;">
+    <strong>Temperature Anomaly Summary</strong>
+    <table style="margin-top:8px; border-collapse:collapse; font-size:0.9em; width:100%">
+      <thead>
+        <tr>
+          <th style="text-align:left; padding:4px 12px 4px 0; border-bottom:1px solid #ccc;">Year</th>
+          <th style="text-align:right; padding:4px 12px; border-bottom:1px solid #ccc;">5th percentile (°C)</th>
+          <th style="text-align:right; padding:4px 12px; border-bottom:1px solid #ccc;">Median (°C)</th>
+          <th style="text-align:right; padding:4px 12px; border-bottom:1px solid #ccc;">95th percentile (°C)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td style="padding:4px 12px 4px 0;">2050</td> 
+          <td id="stat_2050_p5"  style="text-align:right; padding:4px 12px;"></td>
+          <td id="stat_2050_p50" style="text-align:right; padding:4px 12px;"></td>
+          <td id="stat_2050_p95" style="text-align:right; padding:4px 12px;"></td>
+        </tr>
+        <tr style="background:#f8f8f8">
+          <td style="padding:4px 12px 4px 0;">2100</td>
+          <td id="stat_2100_p5"  style="text-align:right; padding:4px 12px;"></td>
+          <td id="stat_2100_p50" style="text-align:right; padding:4px 12px;"></td>
+          <td id="stat_2100_p95" style="text-align:right; padding:4px 12px;"></td>
+        </tr>
+        <tr>
+          <td style="padding:4px 12px 4px 0;">2150</td>
+          <td id="stat_2150_p5"  style="text-align:right; padding:4px 12px;"></td>
+          <td id="stat_2150_p50" style="text-align:right; padding:4px 12px;"></td>
+          <td id="stat_2150_p95" style="text-align:right; padding:4px 12px;"></td>
+        </tr>
+        <tr style="background:#f8f8f8">
+          <td style="padding:4px 12px 4px 0;">2200</td>
+          <td id="stat_2200_p5"  style="text-align:right; padding:4px 12px;"></td>
+          <td id="stat_2200_p50" style="text-align:right; padding:4px 12px;"></td>
+          <td id="stat_2200_p95" style="text-align:right; padding:4px 12px;"></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <script>
+    const F2X = 3.7;
+    let charts = {}, lastData = null;
+    let speciesMeta = { emissions: {}, concentrations: {} };
+
+    // Custom x-axis tick generator: 1765, 1800, 1850, 1900, ..., 2500
+    function getYearTicks(years) {
+      const ticks = [1765];
+      for (let y = 1800; y <= 2500; y += 50) ticks.push(y);
+      return ticks.filter(t => t >= years[0] && t <= years[years.length - 1]);
+    }
+
+    async function init() {
+      updateDerived();
+      try {
+        const res = await fetch("/species");
+        speciesMeta = await res.json();
+
+        const emSel = document.getElementById("emSpecies");
+        emSel.innerHTML = "";
+        Object.entries(speciesMeta.emissions).forEach(([k, v]) => {
+          const o = document.createElement("option");
+          o.value = k; o.textContent = `${v.label} (${v.units})`; emSel.appendChild(o);
+        });
+        emSel.value = "co2_fossil";
+
+        const cSel = document.getElementById("concSpecies");
+        cSel.innerHTML = "";
+        Object.entries(speciesMeta.concentrations).forEach(([k, v]) => {
+          const o = document.createElement("option");
+          o.value = k; o.textContent = `${v.label} (${v.units})`; cSel.appendChild(o);
+        });
+        cSel.value = "co2";
+      } catch(e) { console.error("Could not load species list:", e); }
+    }
+
+    function updateDerived() {
+      const lam = parseFloat(document.getElementById("lambda_mean").value);
+      const gam = parseFloat(document.getElementById("gamma_mean").value);
+      if (!lam || !gam || lam <= 0 || gam <= 0) return;
+      document.getElementById("ecs_val").textContent = (F2X / lam).toFixed(2);
+      document.getElementById("tcr_val").textContent = (F2X / (lam + gam)).toFixed(2);
+    }
+
+    function resetParam(id, val) {
+      document.getElementById(id).value = val;
+      updateDerived();
+    }
+
+    function getParams() {
+      return {
+        variability_sigma: parseFloat(document.getElementById("variability_sigma").value),
+        n_ensemble: 100,
+        lambda_mean: parseFloat(document.getElementById("lambda_mean").value),
+        gamma_mean:  parseFloat(document.getElementById("gamma_mean").value),
+        ar2_phi1:    parseFloat(document.getElementById("ar2_phi1").value),
+        ar2_phi2:    parseFloat(document.getElementById("ar2_phi2").value),
+      };
+    }
+
+    async function runModel() {
+      document.getElementById("runError").textContent = "";
+      const btn = document.getElementById("runBtn");
+      btn.disabled = true; btn.textContent = "Running…";
+      try {
+        const body = { scenario: document.getElementById("scenario").value, ...getParams() };
+        const res = await fetch("/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        });
+        const data = await res.json();
+        if (data.error) { document.getElementById("runError").textContent = data.error; return; }
+        showResults(data);
+      } catch(e) {
+        document.getElementById("runError").textContent = "Error: " + e;
+      } finally { btn.disabled = false; btn.textContent = "Run"; }
+    }
+
+    async function runCustom() {
+      document.getElementById("customError").textContent = "";
+      const fi = document.getElementById("customFile");
+      if (!fi.files.length) {
+        document.getElementById("customError").textContent = "Please select a file first."; return;
+      }
+      const btn = document.getElementById("customBtn");
+      btn.disabled = true; btn.textContent = "Running…";
+      try {
+        const fd = new FormData();
+        fd.append("file", fi.files[0]);
+        Object.entries(getParams()).forEach(([k, v]) => fd.append(k, v));
+        const res = await fetch("/run_custom", { method: "POST", body: fd });
+        const data = await res.json();
+        if (data.error) { document.getElementById("customError").textContent = data.error; return; }
+        showResults(data);
+      } catch(e) {
+        document.getElementById("customError").textContent = "Error: " + e;
+      } finally { btn.disabled = false; btn.textContent = "Run Custom"; }
+    }
+
+    function showResults(data) {
+      lastData = data;
+      document.getElementById("ecsResult").textContent    = data.ecs_default;
+      document.getElementById("tcrResult").textContent    = data.tcr_default;
+      document.getElementById("lambdaResult").textContent = data.lambda_default;
+      document.getElementById("gammaResult").textContent  = data.gamma_default;
+      document.getElementById("ecsMedian").textContent =
+        data.ecs_p50;
+      document.getElementById("tcrMedian").textContent =
+        data.tcr_p50;
+      document.getElementById("ecsRange").textContent =
+        data.ecs_p5 + "–" + data.ecs_p95;
+      document.getElementById("tcrRange").textContent =
+        data.tcr_p5 + "–" + data.tcr_p95;
+      document.getElementById("resultsDerived").style.display = "block";
+
+      // Populate summary stats table
+      const idx2050 = data.years.indexOf(2050);
+      const idx2100 = data.years.indexOf(2100);
+      const idx2150 = data.years.indexOf(2150);
+      const idx2200 = data.years.indexOf(2200);
+      function fill(id, arr, idx) {
+        document.getElementById(id).textContent =
+          idx >= 0 ? arr[idx].toFixed(2) : "n/a"; 
+      }   
+      fill("stat_2050_p5",  data.diff_percentile_5,  idx2050);
+      fill("stat_2050_p50", data.diff_percentile_50, idx2050);
+      fill("stat_2050_p95", data.diff_percentile_95, idx2050);
+      fill("stat_2100_p5",  data.diff_percentile_5,  idx2100);
+      fill("stat_2100_p50", data.diff_percentile_50, idx2100);
+      fill("stat_2100_p95", data.diff_percentile_95, idx2100);
+      fill("stat_2150_p5",  data.diff_percentile_5,  idx2150);
+      fill("stat_2150_p50", data.diff_percentile_50, idx2150);
+      fill("stat_2150_p95", data.diff_percentile_95, idx2150);
+      fill("stat_2200_p5",  data.diff_percentile_5,  idx2200);
+      fill("stat_2200_p50", data.diff_percentile_50, idx2200);
+      fill("stat_2200_p95", data.diff_percentile_95, idx2200);
+      document.getElementById("statsBox").style.display = "block";
+
+
+      rerenderEmissions();
+      rerenderConc();
+      makeDiffChart();
+    }
+
+    function rerenderEmissions() {
+      if (!lastData) return;
+      const sp = document.getElementById("emSpecies").value;
+      const info = speciesMeta.emissions[sp] || { label: sp, units: "" };
+      makeSingleLineChart("emChart", lastData.years,
+        info.label, lastData.emissions_by_species[sp],
+        "#e67e22", `${info.label} (${info.units})`, "Emissions");
+    }
+
+    function rerenderConc() {
+      if (!lastData) return;
+      const sp = document.getElementById("concSpecies").value;
+      const info = speciesMeta.concentrations[sp] || { label: sp, units: "" };
+      makeSingleLineChart("concChart", lastData.years,
+        info.label, lastData.concentrations_by_species[sp],
+        "#2980b9", `${info.label} (${info.units})`, "Concentration");
+    }
+
+    function destroyChart(id) {
+      if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+    }
+
+    function makeXScale(years) {
+      const tickYears = [1765];
+      for (let y = 1800; y <= 5100; y += 50) tickYears.push(y);
+      const tickSet = new Set(tickYears);
+      return {
+        min: 1765,
+        max: 2200,
+        title: { display: true, text: "Year" },
+        ticks: {
+          maxTicksLimit: 100,
+          autoSkip: false,
+          callback: function(val, index) {
+            // val is the data index; years[index] is the actual year
+            const year = years[index];
+            return tickSet.has(year) ? year : "";
+          }
+        }
+      };
+    }
+
+    function makeSingleLineChart(id, years, label, data, color, yLabel, chartTitle) {
+      destroyChart(id);
+      charts[id] = new Chart(document.getElementById(id), {
+        type: "line",
+        data: { labels: years, datasets: [
+          { label: label, data: data, borderColor: color,
+            backgroundColor: color + "22", pointRadius: 0, borderWidth: 2, fill: true },
+        ]},
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: {
+            title: {
+              display: true,
+              text: chartTitle,
+              font: { size: 16, weight: "bold" },
+              color: "#2c3e50",
+              padding: { top: 8, bottom: 12 }
+            },
+            legend: { display: true }
+          },
+          scales: {
+            x: makeXScale(years),
+            y: { title: { display: true, text: yLabel } }
+          }
+        }
+      });
+    }
+
+    function makeDiffChart() {
+      destroyChart("diffChart");
+      const d = lastData, years = d.years;
+      const datasets = [];
+
+      // Shaded bands only — no individual ensemble members
+      datasets.push({ label: "Ensemble Run 5–95% range", data: d.diff_percentile_95,
+        borderColor: "rgba(192,57,43,0.3)", backgroundColor: "rgba(192,57,43,0.15)",
+        pointRadius: 0, borderWidth: 0, fill: "+1" });
+      datasets.push({ label: "", data: d.diff_percentile_5,
+        borderColor: "rgba(192,57,43,0.3)", pointRadius: 0, borderWidth: 0, fill: false });
+      datasets.push({ label: "Ensemble Run 25–75% range", data: d.diff_percentile_75,
+        borderColor: "rgba(192,57,43,0.5)", backgroundColor: "rgba(192,57,43,0.3)",
+        pointRadius: 0, borderWidth: 0, fill: "+1" });
+      datasets.push({ label: "", data: d.diff_percentile_25,
+        borderColor: "rgba(192,57,43,0.5)", pointRadius: 0, borderWidth: 0, fill: false });
+
+      // Median — shown as line in legend
+      datasets.push({
+        label: "Ensemble Run Median",
+        data: d.diff_percentile_50,
+        borderColor: "rgba(150,20,20,1)",
+        backgroundColor: "rgba(0,0,0,0)",
+        pointRadius: 0, borderWidth: 2, fill: false,
+        pointStyle: "line",
+      });
+
+      // Fixed ECS/TCR run — shown as line in legend
+      datasets.push({
+        label: "Fixed ECS/TCR Run",
+        data: d.diff_forced,
+        borderColor: "rgba(0,0,0,0.75)",
+        backgroundColor: "rgba(0,0,0,0)",
+        pointRadius: 0, borderWidth: 2,
+        borderDash: [6, 3], fill: false,
+        pointStyle: "line",
+      });
+
+      charts["diffChart"] = new Chart(document.getElementById("diffChart"), {
+        type: "line", data: { labels: years, datasets },
+        options: {
+          responsive: true, maintainAspectRatio: false, animation: false,
+          plugins: {
+            title: {
+              display: true,
+              text: "Temperature Anomaly",
+              font: { size: 16, weight: "bold" },
+              color: "#2c3e50",
+              padding: { top: 8, bottom: 12 }
+            },
+            legend: {
+              display: true,
+              labels: {
+                filter: i => i.text !== "",
+                usePointStyle: true,
+              }
+            }
+          },
+          scales: {
+            x: makeXScale(years),
+            y: { title: { display: true, text: "Temperature Anomaly (°C)" } }
+          }
+        }
+      });
+    }
+
+    function saveChart(chartId, fileInputId) {
+      const chart = charts[chartId];
+      const canvas = document.getElementById(chartId);
+      const ctx = canvas.getContext("2d");
+
+      let filename = document.getElementById(fileInputId).value.trim();
+      if (filename === "") filename = chartId;
+
+      chart.update();
+
+      const oldComposite = ctx.globalCompositeOperation;
+      ctx.globalCompositeOperation = "destination-over";
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const link = document.createElement("a");
+      link.download = filename + ".png";
+      link.href = canvas.toDataURL("image/png");
+      link.click();
+
+      chart.draw();
+      ctx.globalCompositeOperation = oldComposite;
+    }
+
+
+    init();
+  </script>
+</body>
+</html>
